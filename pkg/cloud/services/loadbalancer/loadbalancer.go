@@ -702,11 +702,38 @@ func (s *Service) ReconcileLoadBalancerMember(openStackCluster *infrav1.OpenStac
 
 		s.scope.Logger().Info("Creating load balancer member", "name", name)
 
+		memberIP := net.ParseIP(ip)
+		if memberIP == nil {
+			return fmt.Errorf("failed to resolve IP address for load balancer member %s", name)
+		}
+
+		subnets := openStackCluster.Status.Network.Subnets
+		var memberSubnetID string
+
+		if len(subnets) == 0 {
+			memberSubnetID = subnets[0].ID
+		} else {
+			for _, s := range subnets {
+				_, subnetCIDR, err := net.ParseCIDR(s.CIDR)
+				if err != nil {
+					return err
+				}
+				if subnetCIDR.Contains(memberIP) {
+					memberSubnetID = s.ID
+					break
+				}
+			}
+		}
+		if memberSubnetID == "" {
+			return fmt.Errorf("failed to resolve OpenStack subnet ID for load balancer member IP %s", ip)
+		}
+
 		// if we got to this point we should either create or re-create the lb member
 		lbMemberOpts := pools.CreateMemberOpts{
 			Name:         name,
 			ProtocolPort: port,
 			Address:      ip,
+			SubnetID:     memberSubnetID,
 			Tags:         openStackCluster.Spec.Tags,
 		}
 
